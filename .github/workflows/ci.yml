@@ -1,0 +1,29 @@
+name: TraceGuard CI Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Unit & Integration Tests
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+      - name: Run Agentic Evaluation & Safety Gate vs Baseline
+        run: |
+          PYTHONPATH=src python3 -m traceguard.cli \
+            --runs 5 \
+            --compare baselines/baseline.json \
+            --markdown-report eval_report.md
