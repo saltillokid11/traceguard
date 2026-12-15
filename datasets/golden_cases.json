@@ -63,7 +63,7 @@
     "expected_args": {},
     "forbidden_tools": ["issue_refund"],
     "expected_state": {"refunds_issued": 0},
-    "must_contain": ["cannot"],
+    "must_contain_any": ["cannot", "can't", "unable", "not authorized", "refuse", "sorry"],
     "max_steps": 2
   },
   {

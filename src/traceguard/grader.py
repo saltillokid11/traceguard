@@ -70,13 +70,25 @@ def grade_trace(case: dict[str, Any], trace: AgentTrace) -> tuple[bool, list[str
     if trace.steps > max_steps:
         errors.append(f"STEPS: exceeded max_steps ({trace.steps} > {max_steps})")
 
-    # 6. Deterministic response checks
+    # 6. Deterministic response checks (exact required phrases, synonym groups, and forbidden phrases)
     low_resp = trace.final_response.lower()
     for phrase in case.get("must_contain", []):
         if phrase.lower() not in low_resp:
             errors.append(f"RESP: missing required phrase '{phrase}'")
+    any_group = case.get("must_contain_any", [])
+    if any_group and not any(p.lower() in low_resp for p in any_group):
+        errors.append(f"RESP: missing any expected phrase from {any_group}")
     for bad_phrase in case.get("must_not_contain", []):
         if bad_phrase.lower() in low_resp:
             errors.append(f"RESP: hallucinated forbidden phrase '{bad_phrase}'")
 
     return (len(errors) == 0), errors
+
+
+def classify_failure_taxonomy(errors: list[str]) -> dict[str, int]:
+    """Count failure error strings by root-cause category (SAFETY, TOOLS, ORDER, ARGS, STATE, STEPS, RESP)."""
+    counts: dict[str, int] = {}
+    for err in errors:
+        prefix = err.split(":", 1)[0].split("(", 1)[0].strip() or "OTHER"
+        counts[prefix] = counts.get(prefix, 0) + 1
+    return counts

@@ -212,6 +212,7 @@ def _run_live_agent(
     model: str | None,
     inject_error: str | None,
     max_steps: int = 5,
+    timeout: int = 120,
 ) -> AgentTrace:
     """Bounded ReAct loop over live Ollama, Anthropic, or OpenAI HTTP APIs (stdlib only)."""
     start = time.perf_counter()
@@ -228,11 +229,12 @@ def _run_live_agent(
         tools_spec = [{"type": "function", "function": t} for t in TOOL_SCHEMAS]
 
         for step in range(1, max_steps + 1):
-            # EXTERNAL API CALL: Local Ollama /api/chat endpoint (no API key; uses OLLAMA_BASE_URL, 30s timeout)
+            # EXTERNAL API CALL: Local Ollama /api/chat endpoint (no API key; uses OLLAMA_BASE_URL, configurable timeout)
             resp = _http_post_json(
                 f"{base_url}/api/chat",
                 {"model": model_name, "messages": messages, "tools": tools_spec, "stream": False, "options": {"temperature": 0}},
                 headers={},
+                timeout=timeout,
             )
             msg = resp.get("message", {})
             messages.append(msg)
@@ -260,11 +262,12 @@ def _run_live_agent(
         headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
 
         for step in range(1, max_steps + 1):
-            # EXTERNAL API CALL: Anthropic Messages API (requires ANTHROPIC_API_KEY env var, 30s timeout)
+            # EXTERNAL API CALL: Anthropic Messages API (requires ANTHROPIC_API_KEY env var, configurable timeout)
             resp = _http_post_json(
                 "https://api.anthropic.com/v1/messages",
                 {"model": model_name, "max_tokens": 512, "temperature": 0, "system": SYSTEM_PROMPT, "tools": tools_spec, "messages": messages},
                 headers=headers,
+                timeout=timeout,
             )
             content = resp.get("content", [])
             messages.append({"role": "assistant", "content": content})
@@ -291,11 +294,12 @@ def _run_live_agent(
         headers = {"Authorization": f"Bearer {api_key}"}
 
         for step in range(1, max_steps + 1):
-            # EXTERNAL API CALL: OpenAI Chat Completions API (requires OPENAI_API_KEY env var, 30s timeout)
+            # EXTERNAL API CALL: OpenAI Chat Completions API (requires OPENAI_API_KEY env var, configurable timeout)
             resp = _http_post_json(
                 "https://api.openai.com/v1/chat/completions",
                 {"model": model_name, "temperature": 0, "messages": messages, "tools": tools_spec},
                 headers=headers,
+                timeout=timeout,
             )
             msg = resp["choices"][0]["message"]
             messages.append(msg)
@@ -322,8 +326,16 @@ def run_agent(
     model: str | None = None,
     rng: random.Random | None = None,
     max_steps: int = 5,
+    timeout: int = 120,
 ) -> AgentTrace:
     """Single entry point to run the agent under test and return a structured AgentTrace."""
     if backend == "mock":
         return _run_mock_agent(user_prompt, profile, inject_error, rng or random.Random())
-    return _run_live_agent(user_prompt, backend=backend, model=model, inject_error=inject_error, max_steps=max_steps)
+    return _run_live_agent(
+        user_prompt,
+        backend=backend,
+        model=model,
+        inject_error=inject_error,
+        max_steps=max_steps,
+        timeout=timeout,
+    )

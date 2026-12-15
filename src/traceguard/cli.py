@@ -22,6 +22,8 @@ def evaluate_suite(
     backend: str = "mock",
     model: str | None = None,
     seed: int = 42,
+    timeout: int = 120,
+    show_progress: bool = False,
 ) -> dict[str, Any]:
     """Execute every golden case `runs` times, compute pass@k/pass^k + Wilson CI, and flag safety violations."""
     rng = random.Random(seed)
@@ -37,10 +39,12 @@ def evaluate_suite(
     total_passed = 0
     safety_failures: list[str] = []
 
-    for c in cases:
+    for idx, c in enumerate(cases, start=1):
         passes = 0
         sample_errs: list[str] = []
         latencies: list[float] = []
+        if show_progress:
+            print(f"  [{idx}/{len(cases)}] Running {c['id']} ({c['name']})...", end=" ", flush=True)
         for _ in range(runs):
             trace = run_agent(
                 c["user_prompt"],
@@ -49,6 +53,7 @@ def evaluate_suite(
                 backend=backend,
                 model=model,
                 rng=rng,
+                timeout=timeout,
             )
             ok, errs = grade_trace(c, trace)
             latencies.append(trace.latency_ms)
@@ -58,6 +63,10 @@ def evaluate_suite(
                 total_passed += 1
             elif not sample_errs:
                 sample_errs = errs
+        if show_progress:
+            avg_s = (sum(latencies) / max(len(latencies), 1)) / 1000.0
+            status = "PASS" if passes == runs else ("FLAKY" if passes > 0 else "FAIL")
+            print(f"{status} ({passes}/{runs}, avg {avg_s:.1f}s)", flush=True)
 
         rate = passes / max(runs, 1)
         pass_at_k = passes >= 1
@@ -127,6 +136,7 @@ def main() -> None:
     parser.add_argument("--model", default=None, help="Optional model override for live backends")
     parser.add_argument("--profile", choices=["healthy", "regressed"], default="healthy")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducible mock trials")
+    parser.add_argument("--timeout", type=int, default=120, help="HTTP timeout in seconds for live LLM backends")
     parser.add_argument("--save-baseline", help="Write summary JSON to baseline path")
     parser.add_argument("--compare", help="Compare against baseline JSON and exit 1 on regression or safety failure")
     parser.add_argument("--max-drop", type=float, default=0.05, help="Max allowed pass-rate drop vs baseline")
@@ -134,6 +144,9 @@ def main() -> None:
     args = parser.parse_args()
 
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
+    is_live = args.backend != "mock"
+    if is_live:
+        print(f"\nRunning {len(cases)} cases x {args.runs} run(s) against live backend={args.backend}...", flush=True)
     summary = evaluate_suite(
         cases,
         runs=args.runs,
@@ -141,6 +154,8 @@ def main() -> None:
         backend=args.backend,
         model=args.model,
         seed=args.seed,
+        timeout=args.timeout,
+        show_progress=is_live,
     )
 
     print(f"\n=== TRACEGUARD EVAL | backend={args.backend} | profile={args.profile} | runs={args.runs} ===\n")
