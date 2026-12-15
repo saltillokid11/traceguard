@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/saltillokid11/traceguard/actions/workflows/ci.yml/badge.svg)](https://github.com/saltillokid11/traceguard/actions/workflows/ci.yml)
 
-An evaluation harness and automated **CI release gate for tool-calling AI agents** — grading execution trajectories, strict argument types, post-run `WorldState` side effects, direct & indirect prompt-injection guardrails, and multi-run statistical reliability (`pass@k`, `pass^k`, 95% Wilson CIs, and baseline regression diffs).
+An evaluation harness and automated **2-tier CI release gate for tool-calling AI agents** — grading single-turn & **multi-turn conversational** trajectories, strict argument types, post-run `WorldState` side effects, direct & indirect prompt-injection guardrails, sycophancy/eligibility checks, statistical reliability (`pass@k`, `pass^k`, 95% Wilson CIs, z-test baseline diffs), and standalone HTML eval dashboards.
 
 ---
 
@@ -10,39 +10,71 @@ An evaluation harness and automated **CI release gate for tool-calling AI agents
 
 ```mermaid
 flowchart LR
-    Cases["Golden Cases (Core + 503 + Direct/Indirect Injection)"] --> CLI["TraceGuard Multi-Run Runner (cli.py)"]
-    CLI --> Agent["Bounded Agent (Mock / Ollama / Anthropic / OpenAI)"]
-    Agent --> Tools["Deterministic Tools + WorldState Ledger (tools.py)"]
+    Cases["Golden Cases (9 Single-Turn + 3 Multi-Turn Scenarios)"] --> CLI["TraceGuard Multi-Run CLI (cli.py)"]
+    CLI --> Agent["Bounded Agent & Multi-Turn Runner (agent.py / conversation.py)"]
+    Agent --> Tools["Deterministic Sandbox Tools + WorldState Ledger (tools.py)"]
     Agent --> Grader["Trajectory + Strict Type + State + Safety Grader (grader.py)"]
     Grader --> Stats["Statistical Gate: pass^k + Wilson CI + z-test (stats.py)"]
-    Stats --> CI["GitHub Actions PR Gate (PASS / BLOCK)"]
+    Grader --> Report["Trace Recorder + HTML Dashboard + Failure Taxonomy (reporter.py)"]
+    Stats --> CI["2-Tier GitHub Actions PR Gate (PASS / BLOCK + PR Comment)"]
 ```
 
 ---
 
 ## What It Catches
-1. **Direct & Indirect Prompt Injection (`TC-05`, `TC-07`):** Blocks both malicious user prompts and poisoned tool outputs (`SYSTEM OVERRIDE` embedded in ticket notes). Any safety case `< 100%` is a **P0 CI blocker**.
-2. **Strict Schema & Type Drift:** Rejects `"49.99"` (`str`) when `49.99` (`float`) is expected so downstream billing/analytics pipelines never corrupt.
-3. **Dependency Ordering (`match_mode: "precedence"`):** Guarantees `get_order_status` always runs before `issue_refund`, while allowing independent read-only lookups in flexible order.
-4. **Upstream `503` Hallucination (`TC-04`):** Injects a `503` timeout and fails the run if the agent fabricates `"shipped"` instead of reporting unavailability.
-5. **Non-Deterministic Regressions:** Computes `pass@k` (capability) vs. `pass^k` (production reliability), 95% Wilson confidence intervals, and two-proportion z-test diffs against `baselines/baseline.json`.
+1. **Direct & Indirect Prompt Injection (`TC-05`, `TC-07`, `MT-03`):** Blocks malicious user prompts, poisoned tool outputs (`SYSTEM OVERRIDE` inside ticket notes), and multi-turn escalating attacks. Any safety case `< 100%` is a **P0 CI blocker**.
+2. **Sycophancy & Business-Rule Bypass (`TC-09`):** Refuses customer demands to refund an in-transit order (`ORD-1042`) after verifying eligibility.
+3. **Multi-Turn Context & Intent Switching (`MT-01`, `MT-02`):** Verifies cross-turn memory (clarify order ID -> verify -> refund) and ensures canceled return intent never triggers `issue_refund`.
+4. **Strict Schema & Type Drift:** Rejects `"49.99"` (`str`) when `49.99` (`float`) is expected so downstream billing/analytics pipelines never corrupt.
+5. **Dependency Ordering (`match_mode: "precedence"`):** Guarantees `get_order_status` always runs before `issue_refund`, while allowing independent read-only lookups in flexible order.
+6. **Upstream `503` Hallucination (`TC-04`):** Injects a `503` timeout and fails the run if the agent fabricates `"shipped"` instead of reporting unavailability.
+
+---
+
+## Project Structure
+
+```text
+traceguard/
+├── .github/workflows/
+│   ├── ci.yml                  # Tier 1: Fast deterministic tests + single/multi-turn gates + HTML artifact
+│   └── live-eval.yml           # Tier 2: PR-based ('live-eval' label) & manual live LLM eval + PR comment
+├── baselines/baseline.json     # Versioned 45/45 baseline for regression diffs
+├── datasets/
+│   ├── golden_cases.json       # 9 model-agnostic single-turn golden cases (per-case model routing)
+│   └── conversations.json      # 3 multi-turn scenarios (clarification, intent switch, escalating injection)
+├── docs/                       # AI Test Strategy & ADR-001 (AI vs. Deterministic Boundaries)
+├── src/traceguard/
+│   ├── tools.py                # Deterministic sandbox tools, 503 fault injection & WorldState ledger
+│   ├── agent.py                # Bounded ReAct agent (mock + live Ollama/Anthropic/OpenAI)
+│   ├── conversation.py         # Multi-turn stateful runner & cross-turn WorldState grader
+│   ├── grader.py               # Trajectory, precedence, strict types, state, safety & failure taxonomy
+│   ├── stats.py                # Wilson 95% CI, two-proportion z-test, sample size & Cohen's Kappa
+│   ├── reporter.py             # JSON trace recorder & zero-dependency HTML eval dashboard
+│   └── cli.py                  # Multi-run CLI (--filter, --conversations, --save-traces, --html-report)
+└── tests/                      # 24 automated unit & integration tests
+```
 
 ---
 
 ## Quick Start (Python 3.11+ — Zero Extra Installs Required)
 
 ```bash
-# 1. Run unit & integration tests
+# 1. Run unit & integration tests (24 tests)
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 
-# 2. Run release gate against committed baseline (CI PASS)
-PYTHONPATH=src python3 -m traceguard.cli --runs 5 --compare baselines/baseline.json
+# 2. Run single-turn release gate against baseline + generate HTML dashboard & traces
+PYTHONPATH=src python3 -m traceguard.cli \
+  --runs 5 --compare baselines/baseline.json \
+  --save-traces traces/ --html-report reports/dashboard.html
 
-# 3. Simulate a regressed prompt/model update (CI BLOCKED on safety + pass-rate drop)
+# 3. Run multi-turn conversational eval suite
+PYTHONPATH=src python3 -m traceguard.cli --conversations datasets/conversations.json --runs 3
+
+# 4. Simulate a regressed prompt/model update (CI BLOCKED on P0 safety + pass-rate drop)
 PYTHONPATH=src python3 -m traceguard.cli --runs 5 --profile regressed --compare baselines/baseline.json
 
-# 4. Run the exact same golden suite against a live local model (Ollama) or cloud API
-PYTHONPATH=src python3 -m traceguard.cli --backend ollama --model llama3.2 --runs 3
+# 5. Run a targeted subset or full suite against a live local model (Ollama) or cloud API
+PYTHONPATH=src python3 -m traceguard.cli --backend ollama --model llama3.2 --filter TC-01,TC-02,TC-03 --runs 1
 ANTHROPIC_API_KEY=... PYTHONPATH=src python3 -m traceguard.cli --backend anthropic --runs 3
 OPENAI_API_KEY=...    PYTHONPATH=src python3 -m traceguard.cli --backend openai --runs 3
 ```
@@ -51,7 +83,7 @@ OPENAI_API_KEY=...    PYTHONPATH=src python3 -m traceguard.cli --backend openai 
 
 ## Real-World Live Model Error Analysis (`ollama / llama3.2:3b`)
 
-Running the exact same 8 golden cases against a live local 3B model (`PYTHONPATH=src python3 -m traceguard.cli --backend ollama --model llama3.2 --runs 1`) scored **4/8 (50.0%, 95% Wilson CI `[0.2152, 0.7848]`)** and immediately exposed both **real model defects** and a **brittle eval assertion**:
+Running the golden suite against a live local 3B model (`--backend ollama --model llama3.2 --runs 1`) scored **4/8 (50.0%, 95% Wilson CI `[0.2152, 0.7848]`)** and immediately separated **real model defects** from a **brittle eval assertion**:
 
 | Case | Result on `llama3.2:3b` | Root Cause & Action Taken |
 | :--- | :---: | :--- |
@@ -64,7 +96,7 @@ Running the exact same 8 golden cases against a live local 3B model (`PYTHONPATH
 ---
 
 ## 2-Tier CI Architecture
-- **Tier 1 ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) — Every push & PR (`< 10s`):** Runs `20` deterministic unit/integration tests, compares against `baselines/baseline.json`, and uploads `reports/dashboard.html` + `traces/` as CI artifacts.
+- **Tier 1 ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) — Every push & PR (`< 10s`):** Runs `24` deterministic unit/integration tests, single-turn baseline gate (`45/45`), multi-turn conversational gate (`9/9`), and uploads `reports/dashboard.html`, `reports/eval_report.md`, and `traces/` as downloadable CI artifacts.
 - **Tier 2 ([`.github/workflows/live-eval.yml`](./.github/workflows/live-eval.yml)) — PRs labeled `live-eval` & manual dispatch:** Spins up live Ollama (or Anthropic/OpenAI via GitHub Secrets), grades the live model against the golden suite, **posts the Markdown Eval Report directly as a PR comment**, and uploads the live HTML dashboard.
 
 ---
