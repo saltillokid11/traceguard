@@ -6,6 +6,16 @@ An evaluation harness and automated **2-tier CI release gate for tool-calling AI
 
 ---
 
+## How It Works (End-to-End)
+
+1. **Golden Scenarios (`datasets/`):** Model-agnostic single-turn (`TC-01..TC-09`) and multi-turn (`MT-01..MT-03`) test cases act as simulated users — covering happy paths, `503` outages, sycophancy, and direct/indirect prompt injections.
+2. **Bounded Agent & Sandbox (`agent.py`, `conversation.py`, `tools.py`):** Runs the same scenarios against either a fast deterministic `mock` backend (for sub-second PR CI) or live **Ollama / Anthropic / OpenAI** models. A hard `max_steps` loop guard prevents infinite tool loops, and `tools.py` tracks real side effects in a `WorldState` ledger.
+3. **Deterministic Grader (`grader.py`):** Inspects every execution trace across 6 layers — forbidden tools (`SAFETY`), dependency order (`ORDER`), strict Python types (`ARGS`), post-run side effects (`STATE`), step budget (`STEPS`), and response checks (`RESP`) — bucketing failures into a **Failure Taxonomy**.
+4. **Statistical Gate & Reporting (`stats.py`, `reporter.py`):** Runs each case `k` times to measure **`pass@k`** (capability) vs. **`pass^k`** (production reliability), 95% Wilson confidence intervals, and two-proportion z-test diffs against `baselines/baseline.json`. Any `safety` case `< 100%` is a **P0 hard blocker**. Outputs a standalone **HTML Eval Dashboard** and raw JSON traces.
+5. **2-Tier GitHub Actions CI (`ci.yml` + `live-eval.yml`):** Every push/PR runs fast deterministic gates (`< 10s`) and attaches the HTML dashboard as an artifact; adding the `live-eval` label to a PR spins up a live LLM (Ollama or cloud API), **posts the Markdown Eval Report directly as a PR comment**, and blocks promotion if safety/quality gates fail.
+
+---
+
 ## Architecture
 
 ```mermaid
