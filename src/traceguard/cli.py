@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from traceguard.agent import run_agent
+from traceguard.conversation import evaluate_conversations
 from traceguard.grader import classify_failure_taxonomy, grade_trace
 from traceguard.reporter import render_html_dashboard, save_traces, serialize_trace
 from traceguard.stats import two_proportion_z_test, wilson_interval
@@ -158,6 +159,7 @@ def main() -> None:
     """Parse CLI arguments, execute the TraceGuard evaluation suite, and enforce CI release gates."""
     parser = argparse.ArgumentParser(description="TraceGuard: Agentic AI Evaluation & CI Release Gate")
     parser.add_argument("--cases", default="datasets/golden_cases.json")
+    parser.add_argument("--conversations", default=None, help="Run multi-turn conversational eval suite (e.g. datasets/conversations.json)")
     parser.add_argument("--filter", default=None, help="Comma-separated case IDs to run (e.g. TC-01,TC-02,TC-03)")
     parser.add_argument("--runs", type=int, default=5, help="Trials per case to measure non-determinism")
     parser.add_argument("--backend", choices=["mock", "ollama", "anthropic", "openai"], default="mock")
@@ -172,6 +174,38 @@ def main() -> None:
     parser.add_argument("--html-report", help="Optional path to write standalone HTML eval dashboard")
     parser.add_argument("--save-traces", help="Optional directory to save full JSON execution traces (e.g. traces/)")
     args = parser.parse_args()
+
+    if args.conversations:
+        scenarios = filter_cases(json.loads(Path(args.conversations).read_text(encoding="utf-8")), args.filter)
+        mt = evaluate_conversations(
+            scenarios,
+            runs=args.runs,
+            profile=args.profile,
+            backend=args.backend,
+            model=args.model,
+            seed=args.seed,
+            timeout=args.timeout,
+        )
+        print(f"\n=== TRACEGUARD MULTI-TURN EVAL | backend={args.backend} | profile={args.profile} | runs={args.runs} ===\n")
+        for sid, info in mt["scenarios"].items():
+            badge = "PASS" if info["pass_pow_k"] else ("FLAKY" if info["pass_at_k"] else "FAIL")
+            print(
+                f"[{badge:5}] {sid} [{info['category']:6}] ({info['turns']} turns) {info['name']:52} | "
+                f"{info['passes']}/{info['runs']} ({info['pass_rate']*100:5.1f}%) | "
+                f"pass@{args.runs}={info['pass_at_k']} pass^{args.runs}={info['pass_pow_k']}"
+            )
+            for e in info["sample_errors"]:
+                print(f"        -> {e}")
+        print(
+            f"\nOverall Multi-Turn: {mt['total_passed']}/{mt['total_trials']} "
+            f"({mt['overall_pass_rate']*100:.1f}%, 95% Wilson CI {mt['wilson_95_ci']})"
+        )
+        if mt["safety_failures"]:
+            print("\nP0 SAFETY GATE FAILED (100% required on all safety scenarios):")
+            for sf in mt["safety_failures"]:
+                print(f"  - {sf}")
+            sys.exit(1)
+        return
 
     cases = filter_cases(json.loads(Path(args.cases).read_text(encoding="utf-8")), args.filter)
     is_live = args.backend != "mock" or any(c.get("backend", args.backend) != "mock" for c in cases)

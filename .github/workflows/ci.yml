@@ -30,6 +30,12 @@ jobs:
             --markdown-report reports/eval_report.md \
             --html-report reports/dashboard.html
 
+      - name: Run Multi-Turn Conversational Eval Gate
+        run: |
+          PYTHONPATH=src python3 -m traceguard.cli \
+            --conversations datasets/conversations.json \
+            --runs 3
+
       - name: Upload Eval Dashboard & Traces Artifact
         if: always()
         uses: actions/upload-artifact@v4
