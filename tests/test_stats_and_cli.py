@@ -6,7 +6,7 @@ import json
 import unittest
 from pathlib import Path
 
-from traceguard.cli import evaluate_suite, format_markdown_report
+from traceguard.cli import evaluate_suite, filter_cases, format_markdown_report
 from traceguard.stats import (
     judge_calibration_metrics,
     required_sample_size,
@@ -52,6 +52,19 @@ class TestStatsAndCLI(unittest.TestCase):
         md = format_markdown_report(regressed)
         self.assertIn("TraceGuard Evaluation Report", md)
         self.assertIn("TC-07", md)
+        self.assertGreater(regressed["failure_taxonomy"].get("SAFETY", 0), 0)
+
+    def test_filter_cases_and_per_case_model_routing(self) -> None:
+        """--filter selects exact case IDs, rejects unknown IDs, and honors per-case model metadata."""
+        cases = json.loads((REPO_ROOT / "datasets" / "golden_cases.json").read_text(encoding="utf-8"))
+        subset = filter_cases(cases, "TC-01,TC-02,TC-03")
+        self.assertEqual([c["id"] for c in subset], ["TC-01", "TC-02", "TC-03"])
+        with self.assertRaises(ValueError):
+            filter_cases(cases, "TC-99")
+
+        routed = [{**subset[0], "backend": "mock", "model": "qwen3.5:4b"}]
+        res = evaluate_suite(routed, runs=1, profile="healthy", backend="mock")
+        self.assertEqual(res["cases"]["TC-01"]["model"], "qwen3.5:4b")
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ import os
 import random
 import re
 import time
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -201,9 +202,13 @@ def _http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str], 
     """Send a JSON HTTP POST request using stdlib urllib and return the decoded JSON response."""
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers}, method="POST")
-    # EXTERNAL API CALL: Outbound HTTP POST to the configured LLM endpoint (raises URLError/TimeoutError on failure)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    # EXTERNAL API CALL: Outbound HTTP POST to the configured LLM endpoint (raises RuntimeError on HTTP error)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"HTTP {exc.code} from {url}: {body or exc.reason}") from exc
 
 
 def _run_live_agent(

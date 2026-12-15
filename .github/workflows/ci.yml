@@ -26,4 +26,16 @@ jobs:
           PYTHONPATH=src python3 -m traceguard.cli \
             --runs 5 \
             --compare baselines/baseline.json \
-            --markdown-report eval_report.md
+            --save-traces traces/ \
+            --markdown-report reports/eval_report.md \
+            --html-report reports/dashboard.html
+
+      - name: Upload Eval Dashboard & Traces Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceguard-eval-report
+          path: |
+            reports/eval_report.md
+            reports/dashboard.html
+            traces/
