@@ -63,6 +63,12 @@ Running the exact same 8 golden cases against a live local 3B model (`PYTHONPATH
 
 ---
 
+## 2-Tier CI Architecture
+- **Tier 1 ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) — Every push & PR (`< 10s`):** Runs `20` deterministic unit/integration tests, compares against `baselines/baseline.json`, and uploads `reports/dashboard.html` + `traces/` as CI artifacts.
+- **Tier 2 ([`.github/workflows/live-eval.yml`](./.github/workflows/live-eval.yml)) — PRs labeled `live-eval` & manual dispatch:** Spins up live Ollama (or Anthropic/OpenAI via GitHub Secrets), grades the live model against the golden suite, **posts the Markdown Eval Report directly as a PR comment**, and uploads the live HTML dashboard.
+
+---
+
 ## Engineering & QA Docs
 - [AI Test Strategy & Go/No-Go Release Gates](./docs/TEST_STRATEGY.md)
 - [ADR-001: AI vs. Deterministic Boundaries](./docs/ADR-001-ai-vs-deterministic-boundaries.md)

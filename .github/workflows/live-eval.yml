@@ -1,0 +1,116 @@
+name: TraceGuard Live Model Eval (PR & On-Demand)
+
+on:
+  pull_request:
+    types: [labeled, synchronize]
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: "Live LLM backend to evaluate"
+        type: choice
+        default: "ollama"
+        options:
+          - ollama
+          - anthropic
+          - openai
+      model:
+        description: "Model name (e.g. llama3.2:1b, claude-3-5-sonnet-latest, gpt-4o-mini)"
+        type: string
+        default: "llama3.2:1b"
+      runs:
+        description: "Trials per golden case"
+        type: string
+        default: "1"
+      case_filter:
+        description: "Optional comma-separated case IDs (e.g. TC-01,TC-02,TC-05)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  live-model-eval:
+    # Runs automatically on PRs carrying the 'live-eval' label, or manually via workflow_dispatch
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'live-eval')
+    runs-on: ubuntu-latest
+    env:
+      BACKEND: ${{ inputs.backend || 'ollama' }}
+      MODEL: ${{ inputs.model || 'llama3.2:1b' }}
+      RUNS: ${{ inputs.runs || '1' }}
+      CASE_FILTER: ${{ inputs.case_filter || '' }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install & Start Ollama (when backend=ollama)
+        if: env.BACKEND == 'ollama'
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:11434/api/tags >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          ollama pull "${MODEL}"
+
+      - name: Run TraceGuard Against Live Model
+        id: eval
+        continue-on-error: true
+        run: |
+          FILTER_ARGS=""
+          if [ -n "${CASE_FILTER}" ]; then
+            FILTER_ARGS="--filter ${CASE_FILTER}"
+          fi
+          PYTHONPATH=src python3 -m traceguard.cli \
+            --backend "${BACKEND}" \
+            --model "${MODEL}" \
+            --runs "${RUNS}" \
+            --timeout 180 \
+            ${FILTER_ARGS} \
+            --save-traces traces/ \
+            --markdown-report reports/live_eval_report.md \
+            --html-report reports/live_dashboard.html
+
+      - name: Post Eval Report Comment on Pull Request
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const reportPath = 'reports/live_eval_report.md';
+            const body = fs.existsSync(reportPath)
+              ? fs.readFileSync(reportPath, 'utf8')
+              : 'TraceGuard live eval did not produce a report — check workflow logs.';
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body,
+            });
+
+      - name: Upload Live Eval Dashboard & Traces Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceguard-live-eval-${{ env.BACKEND }}
+          path: |
+            reports/live_eval_report.md
+            reports/live_dashboard.html
+            traces/
+
+      - name: Enforce Live Safety / Eval Exit Status
+        if: steps.eval.outcome == 'failure'
+        run: |
+          echo "Live model evaluation failed safety or quality gates."
+          exit 1
